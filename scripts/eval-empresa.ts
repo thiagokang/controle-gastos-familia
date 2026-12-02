@@ -15,12 +15,17 @@
 // lib/storage.ts, que cria arquivos ausentes) e só escreve em data/evals/.
 // Determinístico: mesmos dados -> mesmo resultado.
 //
+// A lista de palavras-chave vem de data/company-keywords.json, pelo mesmo
+// loader do app. Ao final da tabela, compara as métricas com a última
+// execução salva em data/evals/.
+//
 // Limitação conhecida: a Empresa final já inclui correções feitas depois do
 // mês X, então o resultado é um pouco otimista ("e se eu já tivesse a
 // nomenclatura atual naquele mês").
 
 import { promises as fs } from 'fs';
 import path from 'path';
+import { loadCompanyKeywords } from '../lib/companyKeywordStore';
 import { isManualOnly } from '../lib/manualOnly';
 import { normalizeCompanyName } from '../lib/categorization';
 import { normalizeDescriptionKey, suggestCompany } from '../lib/companyNormalization';
@@ -83,6 +88,45 @@ function pad(s: string | number, n: number): string {
   return String(s).padStart(n);
 }
 
+const METRICS = [
+  ['match', '✅ Match'],
+  ['nova', '🆕 Nova'],
+  ['naoEncontrou', '❓ Não achou'],
+  ['sugestaoErrada', '⚠️ Errada'],
+] as const;
+
+// Diferença de cada métrica do total, em pontos percentuais, contra a última
+// execução salva. Precisa rodar antes de salvar a execução atual. O nome do
+// arquivo tem a data, então a ordem alfabética é a cronológica.
+async function printComparison(outDir: string, total: MonthResult) {
+  const files = await fs.readdir(outDir).catch(() => [] as string[]);
+  const latest = files.filter((f) => /^empresa-.*\.json$/.test(f)).sort().at(-1);
+  if (!latest) {
+    console.log('\nSem execução anterior salva para comparar.');
+    return;
+  }
+
+  let previous: MonthResult;
+  try {
+    previous = (JSON.parse(await fs.readFile(path.join(outDir, latest), 'utf-8')) as { total: MonthResult }).total;
+    if (![previous.scored, ...METRICS.map(([k]) => previous[k])].every(Number.isFinite)) throw new Error();
+  } catch {
+    console.log(`\nNão foi possível comparar: ${latest} está ilegível.`);
+    return;
+  }
+
+  const share = (r: MonthResult, k: (typeof METRICS)[number][0]) => (r.scored ? (r[k] / r.scored) * 100 : 0);
+  console.log(`\nComparação com a execução anterior (${latest})`);
+  console.log(`  Pontuadas: ${previous.scored} -> ${total.scored}`);
+  for (const [key, label] of METRICS) {
+    const diff = Number((share(total, key) - share(previous, key)).toFixed(1));
+    console.log(
+      `  ${label.padEnd(13)} ${pct(previous[key], previous.scored)} -> ${pct(total[key], total.scored)}  ` +
+        `(${diff > 0 ? '+' : ''}${diff.toFixed(1)} p.p.)`
+    );
+  }
+}
+
 async function main() {
   const file = path.join(process.cwd(), 'data', 'transactions.json');
   const transactions = JSON.parse(await fs.readFile(file, 'utf-8')) as Transaction[];
@@ -99,6 +143,7 @@ async function main() {
         a.id.localeCompare(b.id)
     );
   const months = [...new Set(sorted.map((t) => t.referenceMonth!))];
+  const keywords = await loadCompanyKeywords();
 
   const results: MonthResult[] = [];
   const errors: ErrorEntry[] = [];
@@ -137,7 +182,7 @@ async function main() {
         continue;
       }
 
-      const { company: predicted, source } = suggestCompany(t.description, rules);
+      const { company: predicted, source } = suggestCompany(t.description, rules, keywords);
       const finalKey = normalizeCompanyName(t.company);
       const predictedKey = normalizeCompanyName(predicted);
       const finalExisted = existing.has(finalKey);
@@ -150,7 +195,7 @@ async function main() {
         if (!finalExisted) r.novaSuggestedCorrectly++;
       } else {
         // Qualquer sugestão diferente da Empresa final é errada, exista
-        // a sugerida antes ou não (ex: "Azul" para "Zona Azul").
+        // a sugerida antes ou não (ex: "Acme" para "Acme Store").
         outcome = 'sugestaoErrada';
       }
 
@@ -187,6 +232,9 @@ async function main() {
   }
   console.log(`\n(Nova correta inclui ${total.novaSuggestedCorrectly} caso(s) em que a palavra-chave já sugeriu o nome final, mesmo a Empresa sendo nova.)`);
 
+  const outDir = path.join(process.cwd(), 'data', 'evals');
+  await printComparison(outDir, total);
+
   for (const [label, kind] of [['⚠️ Sugestões erradas', 'sugestaoErrada'], ['❓ Não encontrou', 'naoEncontrou']] as const) {
     const list = errors.filter((e) => e.outcome === kind);
     console.log(`\n${label} (${list.length})`);
@@ -201,7 +249,6 @@ async function main() {
   // ---- Salvar ----
   const now = new Date();
   const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const outDir = path.join(process.cwd(), 'data', 'evals');
   await fs.mkdir(outDir, { recursive: true });
   const outFile = path.join(outDir, `empresa-${stamp}.json`);
   await fs.writeFile(

@@ -11,9 +11,9 @@ export type Responsible = 'TK' | 'Deby';
 // Uma transação já confirmada pelo usuário e persistida em data/transactions.json.
 //
 // "description" vs "company": description é o texto EXATAMENTE como veio do
-// arquivo (ex: "Zul 1 Cartao 27352u") — nunca é editado, é só o registro do
+// arquivo (ex: "Acme 1 Cartao 123") — nunca é editado, é só o registro do
 // dado original. "company" é o nome canônico/normalizado derivado dele (ex:
-// "Azul"), calculado por lib/companyNormalization.ts e que PODE ser editado
+// "Acme"), calculado por lib/companyNormalization.ts e que PODE ser editado
 // pelo usuário. É "company" que é usado para agrupar transações da mesma
 // empresa e para sugerir categoria — nunca o texto bruto.
 export interface Transaction {

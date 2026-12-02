@@ -1,0 +1,4 @@
+[
+  { "keyword": "LOJA EXEMPLO", "type": "marca", "company": "Loja Exemplo", "match": "palavra" },
+  { "keyword": "EXAPP*", "type": "intermediario", "app": "ExApp", "match": "inicio", "exclusions": ["EXAPP PREMIUM"] }
+]

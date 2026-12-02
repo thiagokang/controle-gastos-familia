@@ -1,7 +1,7 @@
 import UploadFlow from '@/components/UploadFlow';
 import { readCategoryRules, readCompanyRules } from '@/lib/storage';
 import { KEYWORD_CATEGORY_RULES } from '@/lib/keywords';
-import { COMPANY_KEYWORD_RULES } from '@/lib/companyKeywords';
+import { loadCompanyKeywords } from '@/lib/companyKeywordStore';
 
 // Server Component: monta as listas de empresas e categorias já conhecidas
 // (aprendidas + as das listas de palavras-chave) e entrega para o componente
@@ -10,13 +10,17 @@ import { COMPANY_KEYWORD_RULES } from '@/lib/companyKeywords';
 export default async function UploadPage() {
   const categoryRules = await readCategoryRules();
   const companyRules = await readCompanyRules();
+  const companyKeywords = await loadCompanyKeywords();
 
   const knownCategories = Array.from(
     new Set([...Object.values(categoryRules), ...KEYWORD_CATEGORY_RULES.map((r) => r.category)])
   ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
   const knownCompanies = Array.from(
-    new Set([...Object.values(companyRules), ...COMPANY_KEYWORD_RULES.map((r) => r.company)])
+    new Set([
+      ...Object.values(companyRules),
+      ...companyKeywords.flatMap((r) => (r.type === 'marca' ? [r.company] : [])),
+    ])
   ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
   return (

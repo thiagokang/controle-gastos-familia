@@ -45,6 +45,8 @@ npm run dev
 
 Then open http://localhost:3000/transacoes in your browser.
 
+Optional: for keyword-based company suggestions, create `data/company-keywords.json` (private, not tracked by Git) following the format in [`docs/company-keywords.example.json`](docs/company-keywords.example.json).
+
 Optional: measure how well the app identifies companies (run it in a new terminal, after importing at least two months of data):
 ```bash
 npm run eval:empresa

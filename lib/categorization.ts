@@ -36,7 +36,7 @@ import type { CategoryRules, SuggestionSource, Transaction } from './types';
 export const INTERNAL_TRANSFER_CATEGORY = 'Transferência interna';
 
 // Normaliza o nome da empresa para usar como chave de comparação/armazenamento.
-// Sem isso, "Uber", "UBER" e " uber " seriam tratados como empresas diferentes
+// Sem isso, "Acme", "ACME" e " acme " seriam tratados como empresas diferentes
 // e o aprendizado de categoria não funcionaria de forma confiável.
 export function normalizeCompanyName(company: string): string {
   return company.trim().toUpperCase().replace(/\s+/g, ' ');

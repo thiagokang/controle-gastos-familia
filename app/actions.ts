@@ -28,6 +28,7 @@ import {
   learnAndApplyRetroactively,
   suggestCategory,
 } from '@/lib/categorization';
+import { loadCompanyKeywords } from '@/lib/companyKeywordStore';
 import { learnAndApplyCompanyRetroactively, normalizeDescriptionKey, suggestCompany } from '@/lib/companyNormalization';
 import { inferResponsibleFromFilename } from '@/lib/responsible';
 import {
@@ -95,6 +96,7 @@ export async function parseCsvAction(
 
   const companyRules = await readCompanyRules();
   const categoryRules = await readCategoryRules();
+  const companyKeywords = await loadCompanyKeywords();
 
   const reviewRows: ReviewRow[] = parsedRows.map((row) => {
     // Manual-only (ver lib/manualOnly.ts): Fonte 3 com Formato pix/outro e sem
@@ -110,7 +112,7 @@ export async function parseCsvAction(
     // Primeiro sugerimos a Empresa a partir da descrição bruta...
     const { company, source: companySource } = isManualOnlyRow
       ? { company: '', source: 'sem-sugestao' as const }
-      : suggestCompany(row.description, companyRules);
+      : suggestCompany(row.description, companyRules, companyKeywords);
     // ...e só então sugerimos a Categoria a partir da Empresa (se a empresa
     // ficou em branco, suggestCategory naturalmente também não acha nada).
     const { category, source: categorySource } = isManualOnlyRow

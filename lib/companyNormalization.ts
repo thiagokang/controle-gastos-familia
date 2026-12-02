@@ -5,19 +5,23 @@
 // ============================================================================
 //
 // Por quê: a mesma empresa real pode aparecer com descrições brutas
-// diferentes na fatura (ex: "Zul 1 Cartao 27352u" e "Zul 2 Cartoes 25dpg7"
-// são ambas a companhia aérea "Azul"). Se usássemos a descrição bruta direto
+// diferentes na fatura (ex: "Acme 1 Cartao 123" e "Acme 2 Cartoes 456" são
+// ambas a empresa "Acme"). Se usássemos a descrição bruta direto
 // como empresa, a mesma empresa apareceria duplicada com nomes diferentes,
 // e a categorização (que depende da empresa) ficaria inconsistente.
 //
-// Prioridade da sugestão (idêntica à de Categoria):
+// Prioridade da sugestão:
 //   1. "Aprendida": essa descrição bruta já apareceu antes e o usuário
 //      definiu manualmente qual é a empresa -> reaproveita.
-//   2. "Palavra-chave": a descrição bruta contém uma palavra-chave conhecida
-//      (lib/companyKeywords.ts), ex: "ZUL" -> "Azul".
-//   3. "Sem sugestão": deixa em branco para o usuário decidir.
+//   2. "Intermediário": a descrição indica cobrança via app -> para aqui, sem
+//      sugestão (nenhuma marca pode transformá-la no nome do app).
+//   3. "Palavra-chave": a descrição bate com uma palavra-chave do tipo marca.
+//   4. "Sem sugestão": deixa em branco para o usuário decidir.
+//
+// A lista de palavras-chave é privada e carregada por
+// lib/companyKeywordStore.ts.
 
-import { COMPANY_KEYWORD_RULES } from './companyKeywords';
+import type { CompanyKeyword } from './companyKeywordStore';
 import type { CompanyRules, SuggestionSource, Transaction } from './types';
 
 // Normaliza a descrição bruta para usar como chave de comparação/armazenamento,
@@ -26,11 +30,31 @@ export function normalizeDescriptionKey(description: string): string {
   return description.trim().toUpperCase().replace(/\s+/g, ' ');
 }
 
+// Mesma normalização da descrição, mas sem aparar as pontas: um espaço no
+// fim da palavra-chave é intencional (ex: "ACME " não casa com "ACMEX").
+function normalizeKeyword(keyword: string): string {
+  return keyword.toUpperCase().replace(/\s+/g, ' ');
+}
+
+function matchesKeyword(normalizedDescription: string, rule: CompanyKeyword): boolean {
+  const excluded = rule.exclusions?.some((text) => normalizedDescription.includes(normalizeKeyword(text)));
+  if (excluded) return false;
+
+  const keyword = normalizeKeyword(rule.keyword);
+  if (rule.match === 'inicio') return normalizedDescription.startsWith(keyword);
+  if (rule.match === 'contem') return normalizedDescription.includes(keyword);
+
+  // "palavra": sem letra ou número colado antes ou depois.
+  const escaped = keyword.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u').test(normalizedDescription);
+}
+
 // Dada uma descrição bruta e as regras já aprendidas, decide qual empresa
 // sugerir e de onde essa sugestão veio (mostrado na tela de revisão).
 export function suggestCompany(
   description: string,
-  learnedRules: CompanyRules
+  learnedRules: CompanyRules,
+  keywords: CompanyKeyword[]
 ): { company: string; source: SuggestionSource } {
   const normalizedDescription = normalizeDescriptionKey(description);
 
@@ -40,15 +64,19 @@ export function suggestCompany(
     return { company: learnedCompany, source: 'aprendida' };
   }
 
-  // Prioridade 2: alguma palavra-chave conhecida aparece na descrição.
-  const keywordMatch = COMPANY_KEYWORD_RULES.find((rule) =>
-    normalizedDescription.includes(rule.keyword.toUpperCase())
-  );
-  if (keywordMatch) {
-    return { company: keywordMatch.company, source: 'palavra-chave' };
+  // Prioridade 2: cobrança via intermediário não recebe sugestão.
+  const matches = keywords.filter((rule) => matchesKeyword(normalizedDescription, rule));
+  if (matches.some((rule) => rule.type === 'intermediario')) {
+    return { company: '', source: 'sem-sugestao' };
   }
 
-  // Prioridade 3: não há nada para sugerir, o usuário decide.
+  // Prioridade 3: a primeira marca da lista que bater.
+  const brand = matches.find((rule) => rule.type === 'marca');
+  if (brand) {
+    return { company: brand.company, source: 'palavra-chave' };
+  }
+
+  // Prioridade 4: não há nada para sugerir, o usuário decide.
   return { company: '', source: 'sem-sugestao' };
 }
 
