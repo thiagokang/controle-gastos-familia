@@ -26,12 +26,8 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { loadCompanyKeywords } from '../lib/companyKeywordStore';
-import { isManualOnly } from '../lib/manualOnly';
-import { normalizeCompanyName } from '../lib/categorization';
-import { normalizeDescriptionKey, suggestCompany } from '../lib/companyNormalization';
-import type { CompanyRules, Transaction } from '../lib/types';
-
-type Outcome = 'match' | 'nova' | 'naoEncontrou' | 'sugestaoErrada';
+import { scoreTransactions, sourceLabel, type Outcome } from '../lib/empresaScoring';
+import type { Transaction } from '../lib/types';
 
 interface ErrorEntry {
   month: string;
@@ -60,24 +56,6 @@ interface MonthResult {
   outOutro: number;
   // ...ou a transação não tem Empresa preenchida (e passou pelo motor).
   emptyCompany: number;
-}
-
-// Fonte reconstruída a partir de institution + format (o JSON não guarda o
-// id da fonte). Extrato Nubank = Nubank com formato diferente de cartão.
-function sourceLabel(t: Transaction): string {
-  const isCredit = t.format === 'Cartão de crédito';
-  if (t.institution === 'Nubank') return isCredit ? 'Nubank crédito' : 'Nubank extrato';
-  if (t.institution === 'C6') return isCredit ? 'C6 crédito' : 'C6 (outro)';
-  return `${t.institution} ${t.format}`;
-}
-
-// Mesma regra de app/actions.ts (helper compartilhado em lib/manualOnly.ts).
-function isManualOnlyTx(t: Transaction): boolean {
-  return isManualOnly({
-    isNubankExtrato: sourceLabel(t) === 'Nubank extrato',
-    format: t.format,
-    description: t.description,
-  });
 }
 
 function pct(n: number, total: number): string {
@@ -131,81 +109,38 @@ async function main() {
   const file = path.join(process.cwd(), 'data', 'transactions.json');
   const transactions = JSON.parse(await fs.readFile(file, 'utf-8')) as Transaction[];
 
-  // Ordem determinística: mês, data, id. Dentro de um mesmo mês a última
-  // linha vence ao montar o conhecimento (mesma ideia de "última correção
-  // do usuário sobrescreve a regra").
-  const sorted = [...transactions]
-    .filter((t) => t.referenceMonth)
-    .sort(
-      (a, b) =>
-        a.referenceMonth!.localeCompare(b.referenceMonth!) ||
-        a.date.localeCompare(b.date) ||
-        a.id.localeCompare(b.id)
-    );
-  const months = [...new Set(sorted.map((t) => t.referenceMonth!))];
-  const keywords = await loadCompanyKeywords();
+  const { months, items } = scoreTransactions(transactions, await loadCompanyKeywords());
 
   const results: MonthResult[] = [];
   const errors: ErrorEntry[] = [];
   const emptyList: { month: string; description: string; source: string }[] = [];
 
-  for (let i = 1; i < months.length; i++) {
-    const month = months[i];
-
-    // Conhecimento: só meses anteriores; Pix PF e linhas sem Empresa nunca
-    // geram regra (igual ao app).
-    const rules: CompanyRules = {};
-    const existing = new Set<string>();
-    for (const t of sorted) {
-      if (t.referenceMonth! >= month) break;
-      if (isManualOnlyTx(t) || !t.company.trim()) continue;
-      rules[normalizeDescriptionKey(t.description)] = t.company;
-      existing.add(normalizeCompanyName(t.company));
-    }
-
+  for (const month of months.slice(1)) {
     const r: MonthResult = {
       month, scored: 0, match: 0, nova: 0, naoEncontrou: 0, sugestaoErrada: 0, novaSuggestedCorrectly: 0,
       outPix: 0, outBoleto: 0, outDebito: 0, outOutro: 0, emptyCompany: 0,
     };
 
-    for (const t of sorted.filter((x) => x.referenceMonth === month)) {
-      if (isManualOnlyTx(t)) {
-        if (t.format === 'pix') r.outPix++;
-        else if (t.format === 'boleto') r.outBoleto++;
-        else if (t.format === 'cartão de débito') r.outDebito++;
-        else r.outOutro++;
-        continue;
-      }
-      if (!t.company.trim()) {
+    for (const item of items.filter((x) => x.month === month)) {
+      const t = item.transaction;
+      if (item.kind === 'foraPix') r.outPix++;
+      else if (item.kind === 'foraBoleto') r.outBoleto++;
+      else if (item.kind === 'foraDebito') r.outDebito++;
+      else if (item.kind === 'foraOutro') r.outOutro++;
+      else if (item.kind === 'semEmpresa') {
         r.emptyCompany++;
         emptyList.push({ month, description: t.description, source: sourceLabel(t) });
-        continue;
-      }
-
-      const { company: predicted, source } = suggestCompany(t.description, rules, keywords);
-      const finalKey = normalizeCompanyName(t.company);
-      const predictedKey = normalizeCompanyName(predicted);
-      const finalExisted = existing.has(finalKey);
-
-      let outcome: Outcome;
-      if (predictedKey === '') {
-        outcome = finalExisted ? 'naoEncontrou' : 'nova';
-      } else if (predictedKey === finalKey) {
-        outcome = finalExisted ? 'match' : 'nova';
-        if (!finalExisted) r.novaSuggestedCorrectly++;
       } else {
-        // Qualquer sugestão diferente da Empresa final é errada, exista
-        // a sugerida antes ou não (ex: "Acme" para "Acme Store").
-        outcome = 'sugestaoErrada';
-      }
-
-      r.scored++;
-      r[outcome]++;
-      if (outcome === 'naoEncontrou' || outcome === 'sugestaoErrada') {
-        errors.push({
-          month, outcome, description: t.description, predicted,
-          expected: t.company, suggestionSource: source,
-        });
+        const outcome: Outcome = item.kind;
+        r.scored++;
+        r[outcome]++;
+        if (item.suggestedCorrectly) r.novaSuggestedCorrectly++;
+        if (outcome === 'naoEncontrou' || outcome === 'sugestaoErrada') {
+          errors.push({
+            month, outcome, description: t.description, predicted: item.predicted,
+            expected: t.company, suggestionSource: item.suggestionSource,
+          });
+        }
       }
     }
     results.push(r);

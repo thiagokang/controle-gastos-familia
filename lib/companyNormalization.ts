@@ -36,7 +36,7 @@ function normalizeKeyword(keyword: string): string {
   return keyword.toUpperCase().replace(/\s+/g, ' ');
 }
 
-function matchesKeyword(normalizedDescription: string, rule: CompanyKeyword): boolean {
+export function matchesKeyword(normalizedDescription: string, rule: CompanyKeyword): boolean {
   const excluded = rule.exclusions?.some((text) => normalizedDescription.includes(normalizeKeyword(text)));
   if (excluded) return false;
 

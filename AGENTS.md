@@ -35,6 +35,7 @@ No FINAL da tarefa, compare de novo; se o Notion mudou durante o trabalho, sincr
 - `npm run dev` — servidor local
 - `npm run lint` — ESLint
 - `npm run build` — build de produção
+- `npm run keywords:mine` — minerador de candidatas a palavra-chave de Empresa: refaz a pontuação do eval e propõe palavras-chave (tipo marca) a partir dos ❓/🆕; só leitura, salva em `data/keyword-candidates/` (fora do Git)
 - Não há suite de testes automatizados neste projeto ainda; validar mudanças rodando o app localmente.
 
 # Dados sensíveis

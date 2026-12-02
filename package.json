@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "eval:empresa": "tsx scripts/eval-empresa.ts"
+    "eval:empresa": "tsx scripts/eval-empresa.ts",
+    "keywords:mine": "tsx scripts/mine-keywords.ts"
   },
   "dependencies": {
     "lucide-react": "^1.25.0",

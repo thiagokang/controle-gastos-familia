@@ -48,3 +48,6 @@ next-env.d.ts
 
 # Cópia local do PRD, gerada a partir do Notion (fonte da verdade)
 /docs/PRD.md
+
+# Candidatas a palavra-chave geradas pelo minerador (contêm descrições reais de transações)
+/data/keyword-candidates/
