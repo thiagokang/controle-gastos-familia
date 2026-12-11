@@ -12,7 +12,7 @@
 
 import type { CompanyKeyword } from './companyKeywordStore';
 import { normalizeCompanyName } from './categorization';
-import { normalizeDescriptionKey, suggestCompany } from './companyNormalization';
+import { isInternalTransferCompany, normalizeDescriptionKey, suggestCompany } from './companyNormalization';
 import { isManualOnly } from './manualOnly';
 import type { CompanyRules, Transaction } from './types';
 
@@ -88,7 +88,8 @@ export function scoreTransactions(
     const existing = new Set<string>();
     for (const t of sorted) {
       if (t.referenceMonth! >= month) break;
-      if (isManualOnlyTx(t) || !t.company.trim()) continue;
+      // "Transferência interna" também nunca vira regra Descrição -> Empresa.
+      if (isManualOnlyTx(t) || !t.company.trim() || isInternalTransferCompany(t.company)) continue;
       rules[normalizeDescriptionKey(t.description)] = t.company;
       existing.add(normalizeCompanyName(t.company));
     }

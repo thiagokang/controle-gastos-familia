@@ -1,4 +1,6 @@
-import { readTransactions } from '@/lib/storage';
+import { readCompanyRules, readTransactions } from '@/lib/storage';
+import { collectKnownCompanies } from '@/lib/companyList';
+import { loadCompanyKeywords } from '@/lib/companyKeywordStore';
 import { currentMonthKey, getGroupingMonthKey } from '@/lib/dateUtils';
 import { INTERNAL_TRANSFER_CATEGORY } from '@/lib/categorization';
 import { collectKnownCategories } from '@/lib/categoryFilter';
@@ -32,9 +34,12 @@ export default async function TransacoesPage({ searchParams }: TransacoesPagePro
   // nunca divirjam.
   const allCategories = collectKnownCategories(allTransactions);
 
-  const allCompanies = Array.from(
-    new Set(allTransactions.map((t) => t.company).filter((c) => c !== ''))
-  ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  // Lista única de Empresas, a mesma da revisão do upload (lib/companyList.ts).
+  const allCompanies = collectKnownCompanies(
+    allTransactions,
+    await readCompanyRules(),
+    await loadCompanyKeywords()
+  );
 
   const monthTransactions = allTransactions.filter((t) => getGroupingMonthKey(t) === selectedMonth);
 

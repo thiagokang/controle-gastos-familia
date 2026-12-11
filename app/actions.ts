@@ -20,16 +20,20 @@ import { randomUUID } from 'crypto';
 import { CSV_SOURCES } from '@/lib/sources';
 import type { ParseError, SourceId } from '@/lib/sources';
 import { extractMonthKeyFromFilename } from '@/lib/csvHelpers';
-import { isManualOnly } from '@/lib/manualOnly';
+import { isManualOnly, isManualOnlyTransaction } from '@/lib/manualOnly';
 import { getExtratoReferenceMonth } from '@/lib/dateUtils';
 import {
-  INTERNAL_TRANSFER_CATEGORY,
   getLearnedCategory,
   learnAndApplyRetroactively,
   suggestCategory,
 } from '@/lib/categorization';
 import { loadCompanyKeywords } from '@/lib/companyKeywordStore';
-import { learnAndApplyCompanyRetroactively, normalizeDescriptionKey, suggestCompany } from '@/lib/companyNormalization';
+import {
+  isInternalTransferCompany,
+  learnAndApplyCompanyRetroactively,
+  normalizeDescriptionKey,
+  suggestCompany,
+} from '@/lib/companyNormalization';
 import { inferResponsibleFromFilename } from '@/lib/responsible';
 import {
   readCategoryRules,
@@ -177,30 +181,24 @@ export async function confirmTransactionsAction(
   const newTransactions: Transaction[] = [];
 
   for (const row of reviewRows) {
-    // Manual-only (Pix/outro sem CNPJ na Fonte 3): o usuário pode nomear a
-    // Empresa manualmente (ex: "Irmã X - Plano Saúde Mãe"), mas isso nunca
-    // vira uma regra aprendida nem se aplica retroativamente a outras
-    // transações — cada uma é categorizada transação a transação (ver
-    // docs/PRD.md). A transação em si ainda é salva normalmente logo abaixo,
-    // só com os campos que o usuário definiu. Boleto e débito sem CNPJ
-    // aprendem normalmente.
-    if (!row.isManualOnly) {
-      // Se o usuário não definiu empresa/categoria, não há o que aprender —
-      // a transação é salva mesmo assim, só que com esses campos em branco.
-      if (row.company.trim() !== '') {
-        const companyResult = learnAndApplyCompanyRetroactively(row.description, row.company, companyRules, transactions);
-        companyRules = companyResult.rules;
-        transactions = companyResult.transactions;
-      }
-      // Sem empresa definida não há o que aprender nem aplicar
-      // retroativamente — a categoria escolhida vale só para esta linha (ela
-      // já é gravada com sua própria categoria mais abaixo, independente
-      // deste bloco).
-      if (row.category.trim() !== '' && row.company.trim() !== '') {
-        const categoryResult = learnAndApplyRetroactively(row.company, row.category, categoryRules, transactions);
-        categoryRules = categoryResult.rules;
-        transactions = categoryResult.transactions;
-      }
+    // (A) Regra aprendida Descrição -> Empresa. Manual-only (Pix/outro sem
+    // CNPJ na Fonte 3) nunca cria essa regra: o usuário nomeia a Empresa
+    // transação a transação (ver docs/PRD.md). Boleto e débito sem CNPJ
+    // aprendem normalmente. A Empresa "Transferência interna" também nunca
+    // vira regra (learnAndApplyCompanyRetroactively ignora esse caso).
+    if (!row.isManualOnly && row.company.trim() !== '') {
+      const companyResult = learnAndApplyCompanyRetroactively(row.description, row.company, companyRules, transactions);
+      companyRules = companyResult.rules;
+      transactions = companyResult.transactions;
+    }
+    // (B) Associação Empresa -> Categoria: vale para QUALQUER Empresa,
+    // inclusive de Pix pessoa física e "Transferência interna". Sem empresa
+    // definida não há o que associar — a categoria vale só para esta linha
+    // (ela já é gravada com sua própria categoria mais abaixo).
+    if (row.category.trim() !== '' && row.company.trim() !== '') {
+      const categoryResult = learnAndApplyRetroactively(row.company, row.category, categoryRules, transactions);
+      categoryRules = categoryResult.rules;
+      transactions = categoryResult.transactions;
     }
 
     newTransactions.push({
@@ -243,10 +241,6 @@ export async function confirmTransactionsAction(
 // direta por id), sem tocar em category-rules.json nem em nenhuma outra
 // transação (mesmo que também estejam sem empresa: não têm relação entre si
 // só por isso).
-// Exceção 2: atribuir "Transferência interna" nunca aprende nem aplica
-// regra nenhuma — é sempre uma categorização manual, transação por
-// transação, mesmo vindo repetidamente da mesma Empresa (ver
-// INTERNAL_TRANSFER_CATEGORY em lib/categorization.ts).
 export async function updateTransactionCategoryAction(
   transactionId: string,
   newCategory: string
@@ -256,7 +250,7 @@ export async function updateTransactionCategoryAction(
   const target = transactions.find((t) => t.id === transactionId);
   if (!target) return;
 
-  if (target.company.trim() === '' || newCategory === INTERNAL_TRANSFER_CATEGORY) {
+  if (target.company.trim() === '') {
     const updatedTransactions = transactions.map((t) =>
       t.id === transactionId ? { ...t, category: newCategory } : t
     );
@@ -267,13 +261,6 @@ export async function updateTransactionCategoryAction(
   }
 
   const rules = await readCategoryRules();
-  // Pré-aplica a edição na própria transação antes de rodar a varredura por
-  // empresa: garante que ELA seja atualizada mesmo se sua categoria atual
-  // for "Transferência interna" (edição direta sempre vale). Sem isso, a
-  // proteção de applyCategoryToSameCompany contra sobrescrever transações
-  // marcadas como "Transferência interna" — pensada pra blindar as OUTRAS
-  // transações da mesma empresa — acabaria blindando esta também, da sua
-  // própria edição.
   const transactionsWithEdit = transactions.map((t) =>
     t.id === transactionId ? { ...t, category: newCategory } : t
   );
@@ -286,17 +273,20 @@ export async function updateTransactionCategoryAction(
   revalidatePath('/analises');
 }
 
-// Edição de Empresa feita na tela de Transações (ou, via ação equivalente no
-// front, na tela de revisão do upload). Duas coisas acontecem em sequência:
-//   1. Aprendizado retroativo de Empresa: a nova empresa é aplicada a TODAS
-//      as transações que têm a mesma descrição bruta que a transação editada
-//      (não só a que o usuário mexeu).
-//   2. Cascata para Categoria: cada uma dessas transações (que acabaram de
-//      trocar de empresa) tem sua categoria recalculada — usa a categoria já
-//      aprendida para a empresa nova, se existir, ou fica em branco se a
-//      empresa é nova (nunca herda a categoria antiga, que era da empresa
-//      errada). Note que isso NÃO usa sugestão por palavra-chave, só a
-//      aprendida — ver comentário de getLearnedCategory.
+// Edição de Empresa feita na tela de Transações. Duas coisas acontecem em
+// sequência:
+//   1. (A) Regra aprendida Descrição -> Empresa: a nova empresa é aplicada a
+//      TODAS as transações que têm a mesma descrição bruta que a transação
+//      editada (não só a que o usuário mexeu).
+//   2. (B) Cascata para Categoria: cada uma dessas transações (que acabaram de
+//      trocar de empresa) recebe a categoria associada à empresa nova, se
+//      existir, ou fica em branco se a empresa é nova (nunca herda a
+//      categoria antiga, que era da empresa errada). Note que isso NÃO usa
+//      sugestão por palavra-chave — ver comentário de getLearnedCategory.
+// Exceção: Pix pessoa física (manual-only) e a Empresa "Transferência
+// interna" nunca passam pelo passo 1 — a mudança vale só para esta transação
+// (nada de regra nova nem de renomear outras transações com a mesma
+// descrição). O passo 2 vale normalmente, só para ela.
 export async function updateTransactionCompanyAction(
   transactionId: string,
   newCompany: string
@@ -308,9 +298,20 @@ export async function updateTransactionCompanyAction(
   const target = transactions.find((t) => t.id === transactionId);
   if (!target) return;
 
+  const learnedCategory = getLearnedCategory(newCompany, categoryRules) ?? '';
+
+  if (isManualOnlyTransaction(target) || isInternalTransferCompany(newCompany)) {
+    const updatedTransactions = transactions.map((t) =>
+      t.id === transactionId ? { ...t, company: newCompany, category: learnedCategory } : t
+    );
+    await writeTransactions(updatedTransactions);
+    revalidatePath('/transacoes');
+    revalidatePath('/analises');
+    return;
+  }
+
   const companyResult = learnAndApplyCompanyRetroactively(target.description, newCompany, companyRules, transactions);
 
-  const learnedCategory = getLearnedCategory(newCompany, categoryRules) ?? '';
   const targetDescriptionKey = normalizeDescriptionKey(target.description);
   const finalTransactions = companyResult.transactions.map((transaction) =>
     normalizeDescriptionKey(transaction.description) === targetDescriptionKey

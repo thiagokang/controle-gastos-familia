@@ -24,3 +24,17 @@ export function isManualOnly(input: {
     !containsCnpj(input.description)
   );
 }
+
+// Mesma regra, para uma transação já salva (que não guarda o id da fonte):
+// extrato Nubank = Instituição Nubank com Formato diferente de cartão de crédito.
+export function isManualOnlyTransaction(t: {
+  institution: string;
+  format: string;
+  description: string;
+}): boolean {
+  return isManualOnly({
+    isNubankExtrato: t.institution === 'Nubank' && t.format !== 'Cartão de crédito',
+    format: t.format,
+    description: t.description,
+  });
+}

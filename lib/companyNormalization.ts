@@ -51,6 +51,17 @@ export function matchesKeyword(normalizedDescription: string, rule: CompanyKeywo
 
 // Dada uma descrição bruta e as regras já aprendidas, decide qual empresa
 // sugerir e de onde essa sugestão veio (mostrado na tela de revisão).
+// A Empresa "Transferência interna" nunca vem sugerida pela Descrição: o
+// usuário sempre a escolhe manualmente, transação a transação (ver docs/PRD.md,
+// "Regra de categorização: Transferência interna"). Por isso ela nunca vira
+// regra aprendida Descrição -> Empresa nem é aplicada retroativamente por
+// descrição. A associação Empresa -> Categoria dela funciona normalmente.
+export const INTERNAL_TRANSFER_COMPANY = 'Transferência interna';
+
+export function isInternalTransferCompany(company: string): boolean {
+  return company.trim().toUpperCase().replace(/\s+/g, ' ') === INTERNAL_TRANSFER_COMPANY.toUpperCase();
+}
+
 export function suggestCompany(
   description: string,
   learnedRules: CompanyRules,
@@ -60,7 +71,7 @@ export function suggestCompany(
 
   // Prioridade 1: empresa já aprendida para essa descrição bruta.
   const learnedCompany = learnedRules[normalizedDescription];
-  if (learnedCompany) {
+  if (learnedCompany && !isInternalTransferCompany(learnedCompany)) {
     return { company: learnedCompany, source: 'aprendida' };
   }
 
@@ -72,7 +83,7 @@ export function suggestCompany(
 
   // Prioridade 3: a primeira marca da lista que bater.
   const brand = matches.find((rule) => rule.type === 'marca');
-  if (brand) {
+  if (brand && brand.type === 'marca' && !isInternalTransferCompany(brand.company)) {
     return { company: brand.company, source: 'palavra-chave' };
   }
 
@@ -94,6 +105,13 @@ export function learnAndApplyCompanyRetroactively(
   currentTransactions: Transaction[]
 ): { rules: CompanyRules; transactions: Transaction[]; retroactiveCount: number } {
   const normalizedDescription = normalizeDescriptionKey(description);
+
+  // "Transferência interna" nunca vira regra Descrição -> Empresa nem se
+  // propaga para outras transações com a mesma descrição: quem chama aplica
+  // a Empresa só na transação escolhida (ver app/actions.ts).
+  if (isInternalTransferCompany(newCompany)) {
+    return { rules: currentRules, transactions: currentTransactions, retroactiveCount: 0 };
+  }
 
   const updatedRules: CompanyRules = {
     ...currentRules,
